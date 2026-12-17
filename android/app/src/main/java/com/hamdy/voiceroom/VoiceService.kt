@@ -69,22 +69,34 @@ class VoiceService : Service(), VoiceTransport.Listener {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        when (intent?.action) {
+        // Nothing to keep alive: no intent (the system restarted us) or an explicit stop.
+        if (intent?.action == null) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        when (intent.action) {
             ACTION_STOP -> {
+                leave()
+                stopSelf()
+                return START_NOT_STICKY
+            }
+            ACTION_LEAVE -> {
+                leave()
                 stopSelf()
                 return START_NOT_STICKY
             }
         }
         createChannel()
         startForegroundNow()
-        when (intent?.action) {
+        when (intent.action) {
             ACTION_JOIN -> intent.getStringExtra(EXTRA_CODE)?.let { join(it) }
-            ACTION_LEAVE -> leave()
             ACTION_SHOW_OVERLAY -> showOverlay()
             ACTION_HIDE_OVERLAY -> hideOverlay()
             ACTION_TOGGLE_MUTE -> toggleMute()
         }
-        return START_STICKY
+        // Not sticky: a system restart with an empty intent would show a microphone
+        // notification with nothing behind it. The app starts us again on join.
+        return START_NOT_STICKY
     }
 
     fun join(code: String) {
@@ -170,7 +182,13 @@ class VoiceService : Service(), VoiceTransport.Listener {
         bubble = OverlayBubble(
             context = this,
             onTap = { toggleMute() },
-            onClose = { hideOverlay() },
+            // Closing the bubble must never leave the microphone running silently:
+            // it leaves the room and stops the service.
+            onClose = {
+                hideOverlay()
+                leave()
+                stopSelf()
+            },
             onPtt = { pressed -> if (pressed) pushToTalkDown() else pushToTalkUp() },
         ).also {
             it.setPtt(pttEnabled || dataSaver)

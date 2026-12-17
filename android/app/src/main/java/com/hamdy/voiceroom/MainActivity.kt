@@ -141,7 +141,8 @@ class MainActivity : AppCompatActivity(), VoiceTransport.Listener {
         askPermissions()
         requestGameFriendlyAudioFocus()
         showEmuiGuidanceOnce()
-        handleIntent(intent)
+        // Only on a cold start: a rotation must not rejoin and cut the audio.
+        if (savedInstanceState == null) handleIntent(intent)
     }
 
     override fun onNewIntent(intent: Intent?) {
@@ -360,8 +361,11 @@ class MainActivity : AppCompatActivity(), VoiceTransport.Listener {
 
     private fun leaveRoom() {
         if (serviceStarted) {
-            startVoiceService(VoiceService.ACTION_LEAVE)
-            stopService(Intent(this, VoiceService::class.java))
+            // Do not stopService right after startForegroundService: on Android 8+ that can
+            // kill the service before it reaches startForeground and crash. The service
+            // leaves the room and stops itself.
+            val intent = Intent(this, VoiceService::class.java).setAction(VoiceService.ACTION_LEAVE)
+            startService(intent)
             serviceStarted = false
         }
         status.text = "خرجت من الروم"

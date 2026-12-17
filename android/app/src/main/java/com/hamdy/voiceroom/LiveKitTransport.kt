@@ -32,6 +32,7 @@ class LiveKitTransport(private val context: Context) : VoiceTransport {
     private var room: Room? = null
     private var scope: CoroutineScope? = null
     private var eventsJob: Job? = null
+    private var teardown: Job? = null
     private var muted = false
 
     private val http = OkHttpClient.Builder()
@@ -45,9 +46,13 @@ class LiveKitTransport(private val context: Context) : VoiceTransport {
 
     override fun join(roomCode: String, displayName: String) {
         leave()
+        val previous = teardown
         val s = CoroutineScope(SupervisorJob() + Dispatchers.Main)
         scope = s
         s.launch {
+            // Wait for the old session to finish disconnecting, otherwise an old room
+            // can overlap the new one and hold the microphone.
+            runCatching { previous?.join() }
             try {
                 listener?.onStatus("بجيب توكن الروم...")
                 val grant = fetchToken(roomCode, displayName)
@@ -58,8 +63,16 @@ class LiveKitTransport(private val context: Context) : VoiceTransport {
                 // The token response carries the LiveKit URL; BuildConfig is only the fallback,
                 // so the server can be moved without shipping a new APK.
                 r.connect(grant.url.ifEmpty { BuildConfig.LIVEKIT_URL }, grant.token)
-                r.localParticipant.setMicrophoneEnabled(!muted)
-                listener?.onStatus("انت في الروم $roomCode")
+                // If the microphone does not come up, say so: otherwise he sits in the room
+                // with no outgoing audio and no idea why nobody answers.
+                val micResult: Any? = runCatching { r.localParticipant.setMicrophoneEnabled(!muted) }
+                    .onFailure { listener?.onStatus("الميكروفون ما اشتغلش: ${it.message}") }
+                    .getOrNull()
+                if (micResult == false) {
+                    listener?.onStatus("الميكروفون ما اشتغلش، صوتك مش هيوصل للروم. جرّب تخرج وتدخل تاني")
+                } else {
+                    listener?.onStatus("انت في الروم $roomCode")
+                }
             } catch (e: Exception) {
                 listener?.onStatus("دخول الروم فشل: ${e.message}")
             }
@@ -68,12 +81,19 @@ class LiveKitTransport(private val context: Context) : VoiceTransport {
 
     override fun leave() {
         eventsJob?.cancel(); eventsJob = null
-        runCatching { room?.disconnect() }
-        // release() frees the WebRTC peer connections and the audio device; without it
-        // repeated joins leak resources and the microphone eventually stops working.
-        runCatching { room?.release() }
+        val closing = room
+        val closingScope = scope
         room = null
-        scope?.cancel(); scope = null
+        scope = null
+        // Disconnect and release off the caller's thread; join() waits on this job so a
+        // new session never overlaps an old one.
+        teardown = closingScope?.launch {
+            runCatching { closing?.disconnect() }
+            // release() frees the WebRTC peer connections and the audio device; without it
+            // repeated joins leak resources and the microphone eventually stops working.
+            runCatching { closing?.release() }
+            closingScope.cancel()
+        }
     }
 
     override fun setMuted(muted: Boolean) {
