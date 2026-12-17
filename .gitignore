@@ -1,0 +1,14 @@
+.gradle/
+build/
+local.properties
+*.iml
+.idea/
+
+# worker
+node_modules/
+.wrangler/
+.dev.vars
+worker/.dev.vars
+*.jks
+*.keystore
+.DS_Store
