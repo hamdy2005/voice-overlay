@@ -18,8 +18,6 @@ android {
         buildConfigField("String", "LIVEKIT_URL", "\"wss://hamdy-voice-app-f2x1o730.livekit.cloud\"")
         // Our own token endpoint (see TOKEN-ENDPOINT.md). Replace with the deployed URL.
         buildConfigField("String", "TOKEN_ENDPOINT", "\"https://livekit-token.puthamdy.workers.dev\"")
-        // Optional fallback path (mesh + our signalling Worker). Not the default.
-        buildConfigField("String", "SIGNALING_URL", "\"wss://voice-room-signaling.example.workers.dev\"")
     }
 
     buildFeatures { buildConfig = true }
@@ -46,10 +44,6 @@ dependencies {
     // Primary: LiveKit Android SDK (brings its own WebRTC build + TURN on the free plan).
     implementation("io.livekit:livekit-android:2.32.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
-
-    // Fallback mesh path only. Maintained WebRTC build:
-    // org.webrtc:google-webrtc:1.0.32006 is no longer resolvable on Maven Central (404).
-    implementation("io.github.webrtc-sdk:android:150.7871.10")
 
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
 }
