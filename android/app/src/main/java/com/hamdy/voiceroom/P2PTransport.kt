@@ -9,24 +9,25 @@ import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import org.json.JSONObject
-import org.webrtc.AudioSource
-import org.webrtc.AudioTrack
-import org.webrtc.DataChannel
-import org.webrtc.IceCandidate
-import org.webrtc.MediaConstraints
-import org.webrtc.MediaStream
-import org.webrtc.PeerConnection
-import org.webrtc.PeerConnectionFactory
-import org.webrtc.RtpReceiver
-import org.webrtc.SdpObserver
-import org.webrtc.SessionDescription
+import livekit.org.webrtc.AudioSource
+import livekit.org.webrtc.AudioTrack
+import livekit.org.webrtc.DataChannel
+import livekit.org.webrtc.IceCandidate
+import livekit.org.webrtc.MediaConstraints
+import livekit.org.webrtc.MediaStream
+import livekit.org.webrtc.PeerConnection
+import livekit.org.webrtc.PeerConnectionFactory
+import livekit.org.webrtc.RtpReceiver
+import livekit.org.webrtc.SdpObserver
+import livekit.org.webrtc.SessionDescription
 
 /**
  * Direct phone-to-phone voice: our own signalling worker plus public STUN.
  *
  * The newest joiner offers, the peers already in the room answer, and media goes
  * straight between the two phones, so a call costs nothing and works without any
- * relay service. If ICE cannot connect (symmetric NAT, carrier CGNAT) it reports
+ * relay service. It uses the WebRTC build LiveKit already ships (relocated to
+ * livekit.org.webrtc), so the APK carries one WebRTC stack, not two. If ICE cannot connect (symmetric NAT, carrier CGNAT) it reports
  * "failed" and HybridTransport falls back to LiveKit.
  *
  * 1:1 only. A third person in the room means relay.
