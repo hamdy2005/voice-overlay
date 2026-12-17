@@ -14,6 +14,10 @@ interface VoiceTransport {
         fun onChatMessage(from: String, text: String) {}
         // Host locked or unlocked the room (advisory until the token endpoint enforces it).
         fun onLockChanged(locked: Boolean, by: String) {}
+        // "connecting" | "direct" | "relay" | "blocked"
+        fun onMode(mode: String) {}
+        // Relay minutes used today and the daily cap.
+        fun onRelayMinutes(used: Int, cap: Int) {}
     }
 
     fun join(roomCode: String, displayName: String)
@@ -26,12 +30,13 @@ interface VoiceTransport {
     fun sendLock(locked: Boolean) {}
 }
 
-enum class TransportKind { LIVEKIT }
+enum class TransportKind { HYBRID, LIVEKIT }
 
 object TransportFactory {
-    var kind: TransportKind = TransportKind.LIVEKIT
+    var kind: TransportKind = TransportKind.HYBRID
 
     fun create(context: android.content.Context): VoiceTransport = when (kind) {
+        TransportKind.HYBRID -> HybridTransport(context)
         TransportKind.LIVEKIT -> LiveKitTransport(context)
     }
 }

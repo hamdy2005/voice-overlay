@@ -33,6 +33,9 @@ class MainActivity : AppCompatActivity(), VoiceTransport.Listener {
     private lateinit var chatLog: TextView
     private lateinit var chatInput: EditText
     private lateinit var peopleLine: TextView
+    private lateinit var modeLine: TextView
+    private var relayUsed = 0
+    private var relayCap = 90
     private var serviceStarted = false
     private var muted = false
     private var pttOn = false
@@ -84,6 +87,10 @@ class MainActivity : AppCompatActivity(), VoiceTransport.Listener {
                 "اختار مسار الصوت من الأزرار اللي فوق. مانع الصدى بيبقى أضعف لو رجعت لوضع الميديا."
         }
         peopleLine = TextView(this).apply { textSize = 13f; text = "لعبت مع: —" }
+        modeLine = TextView(this).apply {
+            textSize = 15f
+            text = "⏳ بجرب اتصال مباشر بين الجهازين..."
+        }
 
         chatLog = TextView(this).apply {
             textSize = 14f
@@ -117,6 +124,7 @@ class MainActivity : AppCompatActivity(), VoiceTransport.Listener {
         root.addView(bluetoothButton)
         root.addView(audioNote)
         root.addView(status)
+        root.addView(modeLine)
         root.addView(peopleLine)
         root.addView(chatScroll)
         root.addView(chatInput)
@@ -521,6 +529,28 @@ class MainActivity : AppCompatActivity(), VoiceTransport.Listener {
         runOnUiThread {
             status.text = "صاحبك دخل الروم"
             recordPeer(id)
+        }
+    }
+
+    override fun onMode(mode: String) {
+        runOnUiThread {
+            modeLine.text = when (mode) {
+                "connecting" -> "⏳ بجرب اتصال مباشر بين الجهازين..."
+                "direct" -> "🟢 مباشر بين الجهازين — مش بياخد من رصيد السيرفر"
+                "relay" -> "🟠 عن طريق السيرفر — استهلكت $relayUsed من $relayCap دقيقة النهاردة"
+                "blocked" -> "🔴 الروم اتقفلت: الاتصال المباشر فشل ورصيد السيرفر خلص"
+                else -> "—"
+            }
+        }
+    }
+
+    override fun onRelayMinutes(used: Int, cap: Int) {
+        relayUsed = used
+        relayCap = cap
+        runOnUiThread {
+            if (modeLine.text.startsWith("🟠")) {
+                modeLine.text = "🟠 عن طريق السيرفر — استهلكت $used من $cap دقيقة النهاردة"
+            }
         }
     }
 

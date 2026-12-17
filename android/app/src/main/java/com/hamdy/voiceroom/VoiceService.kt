@@ -241,6 +241,19 @@ class VoiceService : Service(), VoiceTransport.Listener {
         uiListener?.onLockChanged(lockedNow, by)
     }
 
+    override fun onMode(mode: String) {
+        uiListener?.onMode(mode)
+        // Direct failed and the relay budget is gone: close the room instead of pretending.
+        if (mode == "blocked") {
+            leave()
+            stopSelf()
+        }
+    }
+
+    override fun onRelayMinutes(used: Int, cap: Int) {
+        uiListener?.onRelayMinutes(used, cap)
+    }
+
     // --- notification ------------------------------------------------------------
 
     private fun startForegroundNow() {

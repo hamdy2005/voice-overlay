@@ -16,6 +16,8 @@ android {
 
         // Voice path: LiveKit Cloud (TURN included). The room code is the LiveKit room name.
         buildConfigField("String", "LIVEKIT_URL", "\"wss://hamdy-voice-app-f2x1o730.livekit.cloud\"")
+        // Our signalling worker (direct phone-to-phone path).
+        buildConfigField("String", "SIGNALING_URL", "\"wss://voice-room-signaling.puthamdy.workers.dev\"")
         // Invite links: <INVITE_BASE>/r/CODE (the worker's landing page).
         buildConfigField("String", "INVITE_BASE", "\"https://voice-room-signaling.puthamdy.workers.dev\"")
         // Our own token endpoint (see TOKEN-ENDPOINT.md). Replace with the deployed URL.
