@@ -41,6 +41,15 @@ export class Room {
 
   async fetch(req) {
     const url = new URL(req.url);
+    if (url.pathname === '/info') {
+      return Response.json({
+        ok: true,
+        code: (url.searchParams.get('code') || '').toUpperCase(),
+        count: this.roster.size,
+        full: this.roster.size >= MAX_PEERS,
+        maxPeers: MAX_PEERS,
+      });
+    }
     if (req.headers.get('Upgrade') !== 'websocket') {
       return new Response('websocket only', { status: 426 });
     }
@@ -106,9 +115,115 @@ export class Room {
   }
 }
 
+// --- invite landing page (for people who open a link without the app) ---------
+
+function escapeHtml(value) {
+  return String(value)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+const STYLE = `
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body { margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 24px;
+    background: #0b1020; color: #f3f5ff;
+    font-family: "Segoe UI", Tahoma, "Noto Naskh Arabic", sans-serif; }
+  .card { width: min(520px, 100%); background: #151b33; border: 1px solid #2a3357;
+    border-radius: 20px; padding: 28px 22px; text-align: center; }
+  h1 { margin: 0 0 6px; font-size: 20px; font-weight: 600; color: #c9d2f5; }
+  .code { margin: 18px 0; font-size: clamp(48px, 16vw, 88px); font-weight: 800;
+    letter-spacing: 0.18em; color: #7cffc4; direction: ltr; unicode-bidi: isolate; }
+  .status { font-size: 15px; margin: 6px 0 20px; color: #9aa6d0; }
+  .status b { color: #f3f5ff; }
+  a.btn, button.btn { display: block; width: 100%; padding: 15px 18px; border-radius: 14px;
+    border: 0; font-size: 17px; font-weight: 700; text-decoration: none; cursor: pointer; }
+  .btn-main { background: #7cffc4; color: #06231a; }
+  .btn-ghost { margin-top: 12px; background: transparent; color: #9aa6d0;
+    border: 1px solid #2a3357; font-weight: 600; font-size: 15px; }
+  p.hint { margin: 18px 0 0; font-size: 13px; line-height: 1.7; color: #7d88b0; }
+  .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-inline-end: 6px; }
+`;
+
+function page(title, body) {
+  return `<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#0b1020">
+<title>${escapeHtml(title)}</title>
+<style>${STYLE}</style>
+</head>
+<body><div class="card">${body}</div></body>
+</html>`;
+}
+
+function indexPage() {
+  return page(
+    'روم صوتي',
+    `<h1>روم صوتي</h1>
+     <p class="status">افتح لينك الدعوة اللي وصلك، أو اكتب كود الروم في التطبيق.</p>
+     <p class="hint">لينك الدعوة شكله كده: <code>/r/ABCD</code></p>`,
+  );
+}
+
+function landingPage(code, info) {
+  const count = info && typeof info.count === 'number' ? info.count : 0;
+  const max = info && info.maxPeers ? info.maxPeers : 4;
+  const full = count >= max;
+  const status = full
+    ? `الروم مليانة دلوقتي (${count} من ${max}).`
+    : `الروم جاهزة · <b>${count}</b> من <b>${max}</b> موجودين`;
+  const dot = full ? '#ffc46b' : '#7cffc4';
+  return page(
+    `روم صوتي · ${code}`,
+    `<h1>روم صوتي</h1>
+     <div class="code">${escapeHtml(code)}</div>
+     <p class="status"><span class="dot" style="background:${dot}"></span>${status}</p>
+     <button class="btn btn-main" type="button" onclick="alert('لينك التحميل هيتضاف قريب.')">نزّل التطبيق</button>
+     <button class="btn btn-ghost" type="button" onclick="copyCode()">انسخ الكود</button>
+     <p class="hint">افتح التطبيق واكتب الكود ${escapeHtml(code)}، أو افتح اللينك ده من الموبايل اللي عليه التطبيق وهيدخلك الروم على طول.</p>
+     <script>
+       function copyCode() {
+         var t = ${JSON.stringify(code)};
+         if (navigator.clipboard) navigator.clipboard.writeText(t).then(function(){ toast('اتنسخ'); }, function(){ prompt('انسخ الكود:', t); });
+         else prompt('انسخ الكود:', t);
+       }
+       function toast(m) {
+         var d = document.createElement('div');
+         d.textContent = m;
+         d.style.cssText = 'position:fixed;bottom:24px;left:50%;transform:translateX(-50%);background:#7cffc4;color:#06231a;padding:10px 18px;border-radius:999px;font-weight:700';
+         document.body.appendChild(d);
+         setTimeout(function(){ d.remove(); }, 1500);
+       }
+     </script>`,
+  );
+}
+
 export default {
   async fetch(req, env) {
     const url = new URL(req.url);
+    const path = url.pathname.replace(/\/+$/, '') || '/';
+
+    if (path === '/' && !url.searchParams.has('room')) {
+      return new Response(indexPage(), {
+        headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' },
+      });
+    }
+
+    const landing = path.match(/^\/r\/([A-Za-z0-9]{4,6})$/);
+    if (landing && req.method === 'GET') {
+      const roomCode = landing[1].toUpperCase();
+      const stub = env.ROOMS.get(env.ROOMS.idFromName(roomCode));
+      const info = await (await stub.fetch(`https://room/info?code=${roomCode}`)).json();
+      return new Response(landingPage(roomCode, info), {
+        headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' },
+      });
+    }
+
     const code = (url.searchParams.get('room') || '').toUpperCase();
     if (!/^[A-Z0-9]{4,6}$/.test(code)) {
       return new Response('bad room code', { status: 400 });
