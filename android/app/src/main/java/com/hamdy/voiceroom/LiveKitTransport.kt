@@ -81,9 +81,9 @@ class LiveKitTransport(private val context: Context) : VoiceTransport {
             r.events.events.collect { event ->
                 when (event) {
                     is RoomEvent.ParticipantConnected ->
-                        listener?.onPeerJoined(event.participant.identity)
+                        listener?.onPeerJoined(event.participant.identity?.value ?: "player")
                     is RoomEvent.ParticipantDisconnected ->
-                        listener?.onPeerLeft(event.participant.identity)
+                        listener?.onPeerLeft(event.participant.identity?.value ?: "player")
                     is RoomEvent.Disconnected ->
                         listener?.onStatus("الاتصال بالروم اتقطع")
                     else -> Unit
