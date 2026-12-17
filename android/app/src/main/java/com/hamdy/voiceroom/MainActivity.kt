@@ -32,8 +32,12 @@ class MainActivity : AppCompatActivity(), VoiceTransport.Listener {
     private lateinit var codeInput: EditText
     private lateinit var chatLog: TextView
     private lateinit var chatInput: EditText
+    private lateinit var peopleLine: TextView
     private var serviceStarted = false
     private var muted = false
+    private var pttOn = false
+    private var dataSaverOn = false
+    private var lockedNow = false
 
     private val prefs by lazy { getSharedPreferences("voice_room", MODE_PRIVATE) }
 
@@ -56,6 +60,22 @@ class MainActivity : AppCompatActivity(), VoiceTransport.Listener {
         val invite = Button(this).apply { text = "ابعت دعوة"; setOnClickListener { shareInvite(null) } }
         val whatsapp = Button(this).apply { text = "دعوة على واتساب"; setOnClickListener { shareInvite("com.whatsapp") } }
         val leave = Button(this).apply { text = "خروج"; setOnClickListener { leaveRoom() } }
+        val talk = Button(this).apply {
+            text = "اتكلم (اضغط واستمر)"
+            setOnTouchListener { v, event ->
+                when (event.action) {
+                    android.view.MotionEvent.ACTION_DOWN -> VoiceService.instance?.pushToTalkDown()
+                    android.view.MotionEvent.ACTION_UP,
+                    android.view.MotionEvent.ACTION_CANCEL -> VoiceService.instance?.pushToTalkUp()
+                }
+                v.performClick()
+            }
+        }
+        val pttButton = Button(this).apply { text = "وضع الضغط للتحدث"; setOnClickListener { togglePtt() } }
+        val dataButton = Button(this).apply { text = "وضع توفير البيانات"; setOnClickListener { toggleDataSaver() } }
+        val micTest = Button(this).apply { text = "اختبار الميكروفون"; setOnClickListener { showMicTest() } }
+        val lockButton = Button(this).apply { text = "قفل / فتح الروم (صاحب الروم)"; setOnClickListener { toggleLock() } }
+        peopleLine = TextView(this).apply { textSize = 13f; text = "لعبت مع: —" }
 
         chatLog = TextView(this).apply {
             textSize = 14f
@@ -79,7 +99,13 @@ class MainActivity : AppCompatActivity(), VoiceTransport.Listener {
         root.addView(invite)
         root.addView(whatsapp)
         root.addView(leave)
+        root.addView(talk)
+        root.addView(pttButton)
+        root.addView(dataButton)
+        root.addView(micTest)
+        root.addView(lockButton)
         root.addView(status)
+        root.addView(peopleLine)
         root.addView(chatScroll)
         root.addView(chatInput)
         root.addView(send)
@@ -98,6 +124,7 @@ class MainActivity : AppCompatActivity(), VoiceTransport.Listener {
 
         val last = prefs.getString("last_code", null)
         if (!last.isNullOrEmpty()) codeInput.setText(last)
+        updatePeople()
 
         askPermissions()
         requestGameFriendlyAudioFocus()
@@ -295,6 +322,114 @@ class MainActivity : AppCompatActivity(), VoiceTransport.Listener {
         status.text = "خرجت من الروم"
     }
 
+    // --- push to talk, low data, lock ----------------------------------------------
+
+    private fun togglePtt() {
+        pttOn = !pttOn
+        VoiceService.instance?.setPushToTalk(pttOn)
+        status.text = if (pttOn) "الضغط للتحدث شغال: المايك يفتح وانت ضاغط" else "المايك رجع عادي"
+    }
+
+    private fun toggleDataSaver() {
+        dataSaverOn = !dataSaverOn
+        VoiceService.instance?.setDataSaver(dataSaverOn)
+        status.text = if (dataSaverOn) "توفير البيانات شغال: الصوت بيتبعت وقت الضغط بس" else "توفير البيانات اتقفل"
+    }
+
+    private fun toggleLock() {
+        val service = VoiceService.instance ?: run { status.text = "ادخل روم الأول"; return }
+        lockedNow = !lockedNow
+        service.setRoomLock(lockedNow)
+        status.text = if (lockedNow) "الروم اتقفلت" else "الروم اتفتحت"
+    }
+
+    // --- microphone test -----------------------------------------------------------
+
+    private fun showMicTest() {
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
+            != PackageManager.PERMISSION_GRANTED
+        ) {
+            askPermissions()
+            return
+        }
+        val bar = android.widget.ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply { max = 100 }
+        val label = TextView(this).apply { text = "اتكلم بصوت عادي وشوف المؤشر بيتحرك" }
+        val holder = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(48, 32, 48, 32)
+            addView(label)
+            addView(bar)
+        }
+        var running = true
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("اختبار الميكروفون")
+            .setView(holder)
+            .setNegativeButton("قفل") { _, _ -> running = false }
+            .create()
+        dialog.setOnDismissListener { running = false }
+        dialog.show()
+        Thread {
+            var recorder: android.media.AudioRecord? = null
+            try {
+                val rate = 16000
+                val min = android.media.AudioRecord.getMinBufferSize(
+                    rate,
+                    android.media.AudioFormat.CHANNEL_IN_MONO,
+                    android.media.AudioFormat.ENCODING_PCM_16BIT,
+                )
+                recorder = android.media.AudioRecord(
+                    android.media.MediaRecorder.AudioSource.MIC,
+                    rate,
+                    android.media.AudioFormat.CHANNEL_IN_MONO,
+                    android.media.AudioFormat.ENCODING_PCM_16BIT,
+                    min.coerceAtLeast(2048),
+                )
+                recorder.startRecording()
+                val buffer = ShortArray(1024)
+                while (running) {
+                    val read = recorder.read(buffer, 0, buffer.size)
+                    if (read <= 0) continue
+                    var sum = 0.0
+                    for (i in 0 until read) {
+                        val v = buffer[i].toDouble()
+                        sum += v * v
+                    }
+                    val rms = kotlin.math.sqrt(sum / read)
+                    val level = ((rms / 8000.0) * 100).toInt().coerceIn(0, 100)
+                    runOnUiThread { bar.progress = level }
+                }
+            } catch (e: Exception) {
+                runOnUiThread { label.text = "الميكروفون مش متاح: ${e.message}" }
+            } finally {
+                runCatching { recorder?.stop() }
+                runCatching { recorder?.release() }
+            }
+        }.start()
+    }
+
+    // --- people played with ---------------------------------------------------------
+
+    private fun recordPeer(id: String) {
+        val raw = prefs.getString("people", "{}") ?: "{}"
+        val json = runCatching { org.json.JSONObject(raw) }.getOrElse { org.json.JSONObject() }
+        json.put(id, json.optInt(id, 0) + 1)
+        prefs.edit().putString("people", json.toString()).apply()
+        updatePeople()
+    }
+
+    private fun updatePeople() {
+        val raw = prefs.getString("people", "{}") ?: "{}"
+        val json = runCatching { org.json.JSONObject(raw) }.getOrElse { org.json.JSONObject() }
+        val entries = mutableListOf<Pair<String, Int>>()
+        for (key in json.keys()) entries.add(key to json.optInt(key, 0))
+        entries.sortByDescending { it.second }
+        peopleLine.text = if (entries.isEmpty()) {
+            "لعبت مع: —"
+        } else {
+            "لعبت مع: " + entries.take(6).joinToString(" · ") { "${it.first} (${it.second})" }
+        }
+    }
+
     // --- chat ---------------------------------------------------------------------
 
     private fun sendChat() {
@@ -334,7 +469,17 @@ class MainActivity : AppCompatActivity(), VoiceTransport.Listener {
     }
 
     override fun onPeerJoined(id: String) {
-        runOnUiThread { status.text = "صاحبك دخل الروم" }
+        runOnUiThread {
+            status.text = "صاحبك دخل الروم"
+            recordPeer(id)
+        }
+    }
+
+    override fun onLockChanged(locked: Boolean, by: String) {
+        lockedNow = locked
+        runOnUiThread {
+            status.text = if (locked) "الروم مقفولة ($by)" else "الروم مفتوحة"
+        }
     }
 
     override fun onPeerLeft(id: String) {

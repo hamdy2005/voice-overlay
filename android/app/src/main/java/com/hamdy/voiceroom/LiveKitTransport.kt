@@ -91,6 +91,12 @@ class LiveKitTransport(private val context: Context) : VoiceTransport {
                     is RoomEvent.DataReceived -> {
                         val text = runCatching { String(event.data) }.getOrNull() ?: return@collect
                         val json = runCatching { JSONObject(text) }.getOrNull() ?: return@collect
+                        if (json.optString("t") == "lock") {
+                            listener?.onLockChanged(
+                                json.optBoolean("locked"),
+                                event.participant?.identity?.value ?: "لاعب",
+                            )
+                        }
                         if (json.optString("t") == "chat") {
                             listener?.onChatMessage(
                                 event.participant?.identity?.value ?: "لاعب",
@@ -107,6 +113,14 @@ class LiveKitTransport(private val context: Context) : VoiceTransport {
     /** In-room chat over the data channel: no extra server, no extra socket. */
     override fun sendChat(text: String) {
         val body = JSONObject().put("t", "chat").put("text", text).toString().toByteArray()
+        scope?.launch {
+            runCatching { room?.localParticipant?.publishData(body, topic = "chat") }
+        }
+    }
+
+    /** Host locks the room for everyone in it. */
+    override fun sendLock(locked: Boolean) {
+        val body = JSONObject().put("t", "lock").put("locked", locked).toString().toByteArray()
         scope?.launch {
             runCatching { room?.localParticipant?.publishData(body, topic = "chat") }
         }

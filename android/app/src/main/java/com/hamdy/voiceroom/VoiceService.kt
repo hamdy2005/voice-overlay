@@ -45,6 +45,16 @@ class VoiceService : Service(), VoiceTransport.Listener {
 
     var muted = false
         private set
+    var locked = false
+        private set
+    var isHost = false
+        private set
+
+    /** Push-to-talk: the mic opens only while the button (or bubble) is held. */
+    private var pttEnabled = false
+    /** Low-data mode: same behaviour as push-to-talk, which is what actually saves data on voice. */
+    private var dataSaver = false
+    private var pttHeld = false
 
     override fun onCreate() {
         super.onCreate()
@@ -75,8 +85,25 @@ class VoiceService : Service(), VoiceTransport.Listener {
 
     fun join(code: String) {
         peers.clear()
-        transport?.join(code, "لاعب")
+        isHost = false
+        transport?.join(code, playerName())
         bubble?.setPeers(emptyList())
+        // The first one in the room is the host: nobody arrives after us, so we own the lock.
+        android.os.Handler(mainLooper).postDelayed({
+            if (peers.isEmpty() && instance === this) {
+                isHost = true
+                uiListener?.onStatus("انت صاحب الروم، تقدر تقفلها")
+            }
+        }, 1500)
+    }
+
+    /** A stable short id per phone, so the people list can tell players apart. */
+    private fun playerName(): String {
+        val prefs = getSharedPreferences("voice_room", MODE_PRIVATE)
+        val id = prefs.getString("player_id", null) ?: (1000..9999).random().toString().also {
+            prefs.edit().putString("player_id", it).apply()
+        }
+        return "لاعب-$id"
     }
 
     fun leave() {
@@ -87,9 +114,45 @@ class VoiceService : Service(), VoiceTransport.Listener {
 
     fun toggleMute(): Boolean {
         muted = !muted
-        transport?.setMuted(muted)
-        bubble?.setMuted(muted)
+        applyMute()
         return muted
+    }
+
+    fun setPushToTalk(enabled: Boolean) {
+        pttEnabled = enabled
+        if (enabled) muted = false
+        applyMute()
+    }
+
+    fun setDataSaver(enabled: Boolean) {
+        dataSaver = enabled
+        if (enabled) muted = false
+        applyMute()
+    }
+
+    fun pushToTalkDown() {
+        pttHeld = true
+        applyMute()
+    }
+
+    fun pushToTalkUp() {
+        pttHeld = false
+        applyMute()
+    }
+
+    /** Mic is open only when not muted and, in push-to-talk / low-data mode, only while held. */
+    private fun applyMute() {
+        val handsFree = !(pttEnabled || dataSaver)
+        val effective = muted || (!handsFree && !pttHeld)
+        transport?.setMuted(effective)
+        bubble?.setMuted(effective)
+    }
+
+    fun setRoomLock(lockedNow: Boolean) {
+        if (!isHost) return
+        locked = lockedNow
+        transport?.sendLock(lockedNow)
+        uiListener?.onLockChanged(lockedNow, "أنا")
     }
 
     fun sendChat(text: String) {
@@ -104,7 +167,9 @@ class VoiceService : Service(), VoiceTransport.Listener {
             context = this,
             onTap = { toggleMute() },
             onClose = { hideOverlay() },
+            onPtt = { pressed -> if (pressed) pushToTalkDown() else pushToTalkUp() },
         ).also {
+            it.setPtt(pttEnabled || dataSaver)
             it.setMuted(muted)
             it.setPeers(peers.toList())
             it.setSpeaking(speaking)
@@ -147,6 +212,11 @@ class VoiceService : Service(), VoiceTransport.Listener {
 
     override fun onChatMessage(from: String, text: String) {
         uiListener?.onChatMessage(from, text)
+    }
+
+    override fun onLockChanged(lockedNow: Boolean, by: String) {
+        locked = lockedNow
+        uiListener?.onLockChanged(lockedNow, by)
     }
 
     // --- notification ------------------------------------------------------------

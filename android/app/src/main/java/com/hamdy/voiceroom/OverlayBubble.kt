@@ -27,6 +27,7 @@ class OverlayBubble(
     private val context: Context,
     private val onTap: () -> Unit,
     private val onClose: () -> Unit,
+    private val onPtt: (Boolean) -> Unit = {},
 ) {
     private val windowManager = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
     private var root: FrameLayout? = null
@@ -36,6 +37,7 @@ class OverlayBubble(
     private var muted = false
     private var peers: List<String> = emptyList()
     private var speaking: List<String> = emptyList()
+    private var ptt = false
 
     private val sizePx = dp(64)
 
@@ -101,6 +103,7 @@ class OverlayBubble(
                         startX = p.x
                         startY = p.y
                         dragged = false
+                        if (ptt) onPtt(true)
                     }
                     MotionEvent.ACTION_MOVE -> {
                         val dx = event.rawX - downX
@@ -113,7 +116,7 @@ class OverlayBubble(
                         }
                     }
                     MotionEvent.ACTION_UP -> {
-                        if (!dragged) onTap()
+                        if (ptt) onPtt(false) else if (!dragged) onTap()
                     }
                 }
                 return true
@@ -134,6 +137,11 @@ class OverlayBubble(
         params = null
         circle = null
         dots = null
+    }
+
+    fun setPtt(enabled: Boolean) {
+        ptt = enabled
+        paint()
     }
 
     fun setMuted(value: Boolean) {
@@ -160,7 +168,11 @@ class OverlayBubble(
             else -> Color.parseColor("#151B33")
         }
         val stroke = if (muted) Color.parseColor("#6B7390") else Color.parseColor("#7CFFC4")
-        mic.text = if (muted) "🔇" else "🎤"
+        mic.text = when {
+            muted -> "🔇"
+            ptt -> "🎙"
+            else -> "🎤"
+        }
         mic.background = GradientDrawable().apply {
             shape = GradientDrawable.OVAL
             setColor(fill)

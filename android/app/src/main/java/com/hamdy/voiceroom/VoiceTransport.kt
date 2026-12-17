@@ -12,6 +12,8 @@ interface VoiceTransport {
         fun onSpeaking(ids: List<String>) {}
         // In-room text message, carried over LiveKit's data channel.
         fun onChatMessage(from: String, text: String) {}
+        // Host locked or unlocked the room (advisory until the token endpoint enforces it).
+        fun onLockChanged(locked: Boolean, by: String) {}
     }
 
     fun join(roomCode: String, displayName: String)
@@ -19,8 +21,9 @@ interface VoiceTransport {
     fun setMuted(muted: Boolean)
     fun setListener(listener: Listener)
 
-    /** Optional: only LiveKit can carry chat. */
+    /** Optional: only LiveKit can carry chat and lock. */
     fun sendChat(text: String) {}
+    fun sendLock(locked: Boolean) {}
 }
 
 enum class TransportKind { LIVEKIT }
