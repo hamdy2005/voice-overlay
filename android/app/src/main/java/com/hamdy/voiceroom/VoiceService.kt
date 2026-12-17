@@ -1,14 +1,18 @@
 package com.hamdy.voiceroom
 
+import android.Manifest
+import android.app.PendingIntent
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.Service
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import android.provider.Settings
 import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
 
 /**
  * Foreground microphone service. It owns the voice transport and the floating
@@ -222,11 +226,33 @@ class VoiceService : Service(), VoiceTransport.Listener {
     // --- notification ------------------------------------------------------------
 
     private fun startForegroundNow() {
+        // Android 14 throws SecurityException for a microphone foreground service without
+        // the runtime permission, so stop instead of crashing.
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
+            != PackageManager.PERMISSION_GRANTED
+        ) {
+            stopSelf()
+            return
+        }
+        val muteIntent = PendingIntent.getService(
+            this,
+            1,
+            Intent(this, VoiceService::class.java).setAction(ACTION_TOGGLE_MUTE),
+            PendingIntent.FLAG_IMMUTABLE,
+        )
+        val exitIntent = PendingIntent.getService(
+            this,
+            2,
+            Intent(this, VoiceService::class.java).setAction(ACTION_STOP),
+            PendingIntent.FLAG_IMMUTABLE,
+        )
         val notification = NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle("الروم الصوتي شغال")
             .setContentText("الميكروفون شغال وانت بتلعب")
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
             .setOngoing(true)
+            .addAction(0, "كتم / فتح", muteIntent)
+            .addAction(0, "خروج", exitIntent)
             .build()
         if (Build.VERSION.SDK_INT >= 29) {
             startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)

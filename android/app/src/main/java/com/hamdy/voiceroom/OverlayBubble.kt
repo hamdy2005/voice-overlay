@@ -123,7 +123,13 @@ class OverlayBubble(
             }
         })
 
-        runCatching { windowManager.addView(container, layout) }
+        // Only claim to be showing when the window manager really accepted the view;
+        // a BadTokenException (permission revoked, odd window state) used to be swallowed.
+        try {
+            windowManager.addView(container, layout)
+        } catch (e: Exception) {
+            return
+        }
         root = container
         params = layout
         circle = mic

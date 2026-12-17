@@ -75,6 +75,14 @@ class MainActivity : AppCompatActivity(), VoiceTransport.Listener {
         val dataButton = Button(this).apply { text = "وضع توفير البيانات"; setOnClickListener { toggleDataSaver() } }
         val micTest = Button(this).apply { text = "اختبار الميكروفون"; setOnClickListener { showMicTest() } }
         val lockButton = Button(this).apply { text = "قفل / فتح الروم (صاحب الروم)"; setOnClickListener { toggleLock() } }
+        val speakerButton = Button(this).apply { text = "الصوت: السماعة"; setOnClickListener { setRoute("speaker") } }
+        val earpieceButton = Button(this).apply { text = "الصوت: ودن التليفون"; setOnClickListener { setRoute("earpiece") } }
+        val bluetoothButton = Button(this).apply { text = "الصوت: بلوتوث"; setOnClickListener { setRoute("bluetooth") } }
+        val audioNote = TextView(this).apply {
+            textSize = 12f
+            text = "ملاحظة: التطبيق بيشتغل في وضع المكالمة عشان مانع الصدى يشتغل، فممكن صوت اللعبة يتغير. " +
+                "اختار مسار الصوت من الأزرار اللي فوق. مانع الصدى بيبقى أضعف لو رجعت لوضع الميديا."
+        }
         peopleLine = TextView(this).apply { textSize = 13f; text = "لعبت مع: —" }
 
         chatLog = TextView(this).apply {
@@ -104,6 +112,10 @@ class MainActivity : AppCompatActivity(), VoiceTransport.Listener {
         root.addView(dataButton)
         root.addView(micTest)
         root.addView(lockButton)
+        root.addView(speakerButton)
+        root.addView(earpieceButton)
+        root.addView(bluetoothButton)
+        root.addView(audioNote)
         root.addView(status)
         root.addView(peopleLine)
         root.addView(chatScroll)
@@ -197,8 +209,10 @@ class MainActivity : AppCompatActivity(), VoiceTransport.Listener {
     // USAGE_MEDIA + MAY_DUCK so the game keeps playing and only dips while friends talk.
     // Never USAGE_VOICE_COMMUNICATION: that would send the game's audio to the call path.
     private fun requestGameFriendlyAudioFocus() {
+        // No MODE_NORMAL here: LiveKit switches AudioManager.mode to MODE_IN_COMMUNICATION on
+        // join so echo cancellation works. Fighting it causes echo, so the route is chosen
+        // with the speaker/earpiece/Bluetooth buttons instead.
         val am = getSystemService(AudioManager::class.java)
-        am.mode = AudioManager.MODE_NORMAL
         val attributes = AudioAttributes.Builder()
             .setUsage(AudioAttributes.USAGE_MEDIA)
             .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
@@ -217,13 +231,44 @@ class MainActivity : AppCompatActivity(), VoiceTransport.Listener {
         AlertDialog.Builder(this)
             .setTitle("خطوة مهمة قبل ما تلعب")
             .setMessage(
-                "عشان الصوت يفضل شغال وانت في اللعبة، افتح إعدادات البطارية وخلي التطبيق يشتغل في الخلفية:\n\n" +
-                    "الإعدادات ← البطارية ← تشغيل التطبيقات ← روم صوتي ← إدارة يدوية، وشغّل الثلاثة اختيارات:\n" +
-                    "• التشغيل التلقائي\n• التشغيل الثانوي\n• التشغيل في الخلفية"
+                "عشان الصوت يفضل شغال وانت في اللعبة، الإيموي بيقفل التطبيقات اللي في الخلفية. اعمل الخطوات دي:\n\n" +
+                    "١) الإعدادات ← البطارية ← تشغيل التطبيقات ← روم صوتي ← إدارة يدوية\n" +
+                    "وشغّل الثلاثة: التشغيل التلقائي، التشغيل الثانوي، التشغيل في الخلفية.\n\n" +
+                    "٢) الإعدادات ← التطبيقات ← روم صوتي ← البطارية ← اختار "غير مقيد" (Unrestricted).\n\n" +
+                    "٣) قفل التطبيق في شاشة التطبيقات الأخيرة (اسحب لتحت على أيقونة القفل)."
             )
-            .setPositiveButton("افتح الإعدادات") { _, _ -> openAppSettings() }
+            .setPositiveButton("إعدادات التطبيق") { _, _ -> openAppSettings() }
+            .setNeutralButton("تحسين البطارية") { _, _ ->
+                runCatching {
+                    startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+                }
+            }
             .setNegativeButton("بعدين", null)
             .show()
+    }
+
+    /** Speaker / earpiece / Bluetooth. The SDK owns the audio mode; this only picks the route. */
+    private fun setRoute(route: String) {
+        val am = getSystemService(AudioManager::class.java)
+        when (route) {
+            "speaker" -> {
+                runCatching { am.stopBluetoothSco() }
+                am.isBluetoothScoOn = false
+                am.isSpeakerphoneOn = true
+                status.text = "الصوت على السماعة"
+            }
+            "earpiece" -> {
+                runCatching { am.stopBluetoothSco() }
+                am.isBluetoothScoOn = false
+                am.isSpeakerphoneOn = false
+                status.text = "الصوت على ودن التليفون"
+            }
+            "bluetooth" -> {
+                runCatching { am.startBluetoothSco() }
+                am.isBluetoothScoOn = true
+                status.text = "بحاول أوصل على البلوتوث (لازم تكون متوصل أول)"
+            }
+        }
     }
 
     private fun openAppSettings() {

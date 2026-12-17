@@ -50,12 +50,14 @@ class LiveKitTransport(private val context: Context) : VoiceTransport {
         s.launch {
             try {
                 listener?.onStatus("بجيب توكن الروم...")
-                val token = fetchToken(roomCode, displayName)
+                val grant = fetchToken(roomCode, displayName)
                 val r = LiveKit.create(context)
                 room = r
                 watchEvents(r)
                 listener?.onStatus("بدخل الروم...")
-                r.connect(BuildConfig.LIVEKIT_URL, token)
+                // The token response carries the LiveKit URL; BuildConfig is only the fallback,
+                // so the server can be moved without shipping a new APK.
+                r.connect(grant.url.ifEmpty { BuildConfig.LIVEKIT_URL }, grant.token)
                 r.localParticipant.setMicrophoneEnabled(!muted)
                 listener?.onStatus("انت في الروم $roomCode")
             } catch (e: Exception) {
@@ -67,6 +69,9 @@ class LiveKitTransport(private val context: Context) : VoiceTransport {
     override fun leave() {
         eventsJob?.cancel(); eventsJob = null
         runCatching { room?.disconnect() }
+        // release() frees the WebRTC peer connections and the audio device; without it
+        // repeated joins leak resources and the microphone eventually stops working.
+        runCatching { room?.release() }
         room = null
         scope?.cancel(); scope = null
     }
@@ -112,22 +117,35 @@ class LiveKitTransport(private val context: Context) : VoiceTransport {
 
     /** In-room chat over the data channel: no extra server, no extra socket. */
     override fun sendChat(text: String) {
-        val body = JSONObject().put("t", "chat").put("text", text).toString().toByteArray()
-        scope?.launch {
-            runCatching { room?.localParticipant?.publishData(body, topic = "chat") }
-        }
+        publish(JSONObject().put("t", "chat").put("text", text))
     }
 
     /** Host locks the room for everyone in it. */
     override fun sendLock(locked: Boolean) {
-        val body = JSONObject().put("t", "lock").put("locked", locked).toString().toByteArray()
-        scope?.launch {
-            runCatching { room?.localParticipant?.publishData(body, topic = "chat") }
+        publish(JSONObject().put("t", "lock").put("locked", locked))
+    }
+
+    /** Send a data-channel message and say so out loud when it fails. */
+    private fun publish(payload: JSONObject) {
+        val bytes = payload.toString().toByteArray()
+        val active = scope
+        if (active == null || room == null) {
+            listener?.onStatus("الرسالة ما اتبعتتش: انت مش في روم")
+            return
+        }
+        active.launch {
+            try {
+                room?.localParticipant?.publishData(bytes, topic = "chat")
+            } catch (e: Exception) {
+                listener?.onStatus("الرسالة ما اتبعتتش: ${e.message}")
+            }
         }
     }
 
     /** POST {room, name} to the token endpoint, get {token} back. See TOKEN-ENDPOINT.md. */
-    private suspend fun fetchToken(roomCode: String, displayName: String): String =
+    private data class TokenGrant(val token: String, val url: String)
+
+    private suspend fun fetchToken(roomCode: String, displayName: String): TokenGrant =
         withContext(Dispatchers.IO) {
             val payload = JSONObject().put("room", roomCode).put("name", displayName).toString()
             val request = Request.Builder()
@@ -139,9 +157,10 @@ class LiveKitTransport(private val context: Context) : VoiceTransport {
                 if (!response.isSuccessful) {
                     throw IllegalStateException("token ${response.code}: $text")
                 }
-                val token = JSONObject(text).optString("token")
+                val json = JSONObject(text)
+                val token = json.optString("token")
                 if (token.isEmpty()) throw IllegalStateException("مفيش توكن في رد السيرفر")
-                token
+                TokenGrant(token = token, url = json.optString("url"))
             }
         }
 }

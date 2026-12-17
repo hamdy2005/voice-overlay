@@ -20,6 +20,22 @@ export class Room {
     await this.state.storage.put('roster', [...this.roster.values()]);
   }
 
+  /**
+   * Drop peers whose socket is gone. A connection that dies without a clean close
+   * would otherwise hold one of the four seats until the object is evicted.
+   */
+  async pruneStale() {
+    const live = new Set(this.state.getWebSockets().map((ws) => (ws.deserializeAttachment() || {}).id));
+    let changed = false;
+    for (const id of [...this.roster.keys()]) {
+      if (!live.has(id)) {
+        this.roster.delete(id);
+        changed = true;
+      }
+    }
+    if (changed) await this.saveRoster();
+  }
+
   socketFor(id) {
     for (const ws of this.state.getWebSockets()) {
       const meta = ws.deserializeAttachment() || {};
@@ -41,6 +57,7 @@ export class Room {
 
   async fetch(req) {
     const url = new URL(req.url);
+    await this.pruneStale();
     if (url.pathname === '/info') {
       return Response.json({
         ok: true,
