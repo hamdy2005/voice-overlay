@@ -86,9 +86,29 @@ class LiveKitTransport(private val context: Context) : VoiceTransport {
                         listener?.onPeerLeft(event.participant.identity?.value ?: "player")
                     is RoomEvent.Disconnected ->
                         listener?.onStatus("الاتصال بالروم اتقطع")
+                    is RoomEvent.ActiveSpeakersChanged ->
+                        listener?.onSpeaking(event.speakers.mapNotNull { it.identity?.value })
+                    is RoomEvent.DataReceived -> {
+                        val text = runCatching { String(event.data) }.getOrNull() ?: return@collect
+                        val json = runCatching { JSONObject(text) }.getOrNull() ?: return@collect
+                        if (json.optString("t") == "chat") {
+                            listener?.onChatMessage(
+                                event.participant?.identity?.value ?: "لاعب",
+                                json.optString("text"),
+                            )
+                        }
+                    }
                     else -> Unit
                 }
             }
+        }
+    }
+
+    /** In-room chat over the data channel: no extra server, no extra socket. */
+    override fun sendChat(text: String) {
+        val body = JSONObject().put("t", "chat").put("text", text).toString().toByteArray()
+        scope?.launch {
+            runCatching { room?.localParticipant?.publishData(body, topic = "chat") }
         }
     }
 

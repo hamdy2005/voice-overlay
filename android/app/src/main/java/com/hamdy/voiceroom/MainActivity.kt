@@ -1,41 +1,50 @@
 package com.hamdy.voiceroom
 
 import android.Manifest
+import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.text.InputFilter
+import android.view.Gravity
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
+import android.widget.Toast
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 
-// Smallest proof screen: room code, join, 1v1 or room of four, mute, exit.
-// Voice goes through VoiceTransport (LiveKit primary, mesh fallback).
+// Room screen: code, join, mute, floating bubble, invite, chat and canned messages.
+// The call itself lives in VoiceService so it survives leaving the app.
 class MainActivity : AppCompatActivity(), VoiceTransport.Listener {
 
     private lateinit var status: TextView
     private lateinit var codeInput: EditText
-    private lateinit var transport: VoiceTransport
-    private var muted = false
+    private lateinit var chatLog: TextView
+    private lateinit var chatInput: EditText
     private var serviceStarted = false
+    private var muted = false
+
+    private val prefs by lazy { getSharedPreferences("voice_room", MODE_PRIVATE) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        transport = TransportFactory.create(this)
-        transport.setListener(this)
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(48, 48, 48, 48)
         }
+
         codeInput = EditText(this).apply {
             hint = "كود الروم"
             filters = arrayOf(InputFilter.AllCaps(), InputFilter.LengthFilter(6))
@@ -43,18 +52,109 @@ class MainActivity : AppCompatActivity(), VoiceTransport.Listener {
         status = TextView(this).apply { text = "اكتب كود الروم وادخل" }
         val join = Button(this).apply { text = "ادخل الروم"; setOnClickListener { joinRoom() } }
         val mute = Button(this).apply { text = "كتم / فتح الميكروفون"; setOnClickListener { toggleMute() } }
+        val bubbleButton = Button(this).apply { text = "الزرار العايم فوق اللعبة"; setOnClickListener { toggleOverlay() } }
+        val invite = Button(this).apply { text = "ابعت دعوة"; setOnClickListener { shareInvite(null) } }
+        val whatsapp = Button(this).apply { text = "دعوة على واتساب"; setOnClickListener { shareInvite("com.whatsapp") } }
         val leave = Button(this).apply { text = "خروج"; setOnClickListener { leaveRoom() } }
+
+        chatLog = TextView(this).apply {
+            textSize = 14f
+            setPadding(16, 16, 16, 16)
+            text = "الشات:\n"
+        }
+        val chatScroll = ScrollView(this).apply {
+            addView(chatLog)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                (200 * resources.displayMetrics.density).toInt(),
+            )
+        }
+        chatInput = EditText(this).apply { hint = "اكتب رسالة" }
+        val send = Button(this).apply { text = "ابعت"; setOnClickListener { sendChat() } }
 
         root.addView(codeInput)
         root.addView(join)
         root.addView(mute)
+        root.addView(bubbleButton)
+        root.addView(invite)
+        root.addView(whatsapp)
         root.addView(leave)
         root.addView(status)
-        setContentView(root)
+        root.addView(chatScroll)
+        root.addView(chatInput)
+        root.addView(send)
+
+        val canned = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        listOf("استنى شوية", "دقيقة وأكون معاك", "جاهز", "ادخل الروم").forEach { text ->
+            canned.addView(Button(this).apply {
+                this.text = text
+                textSize = 11f
+                setOnClickListener { pushCanned(text) }
+            }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        }
+        root.addView(canned)
+
+        setContentView(ScrollView(this).apply { addView(root) })
+
+        val last = prefs.getString("last_code", null)
+        if (!last.isNullOrEmpty()) codeInput.setText(last)
 
         askPermissions()
         requestGameFriendlyAudioFocus()
+        showEmuiGuidanceOnce()
+        handleIntent(intent)
     }
+
+    override fun onNewIntent(intent: Intent?) {
+        super.onNewIntent(intent)
+        handleIntent(intent)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        VoiceService.uiListener = this
+        serviceStarted = VoiceService.instance != null
+        if (serviceStarted) muted = VoiceService.instance?.muted ?: false
+    }
+
+    // --- invite links -------------------------------------------------------------
+
+    /** /r/CODE link opened from WhatsApp or a browser: prefill and join straight away. */
+    private fun handleIntent(intent: Intent?) {
+        val data = intent?.data ?: return
+        val host = Uri.parse(BuildConfig.INVITE_BASE).host ?: return
+        if (data.host != host) return
+        val segments = data.pathSegments
+        val code = when {
+            segments.size >= 2 && segments[0] == "r" -> segments[1]
+            else -> segments.lastOrNull()
+        } ?: return
+        if (!code.matches(Regex("[A-Za-z0-9]{4,6}"))) return
+        codeInput.setText(code.uppercase())
+        joinRoom()
+    }
+
+    private fun inviteLink(code: String): String = "${BuildConfig.INVITE_BASE}/r/$code"
+
+    private fun shareInvite(packageName: String?) {
+        val code = currentCode() ?: run {
+            status.text = "اكتب كود الروم الأول"
+            return
+        }
+        val text = "تعالى نلعب مع بعض في روم صوتي.\nكود الروم: $code\nرابط الدخول: ${inviteLink(code)}"
+        val send = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, text)
+        }
+        if (packageName != null) send.setPackage(packageName)
+        try {
+            startActivity(Intent.createChooser(send, "ابعت الدعوة"))
+        } catch (e: ActivityNotFoundException) {
+            Toast.makeText(this, "مفيش تطبيق يبعت عليه", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    // --- permissions and audio ----------------------------------------------------
 
     private fun askPermissions() {
         val wanted = mutableListOf(Manifest.permission.RECORD_AUDIO)
@@ -83,17 +183,46 @@ class MainActivity : AppCompatActivity(), VoiceTransport.Listener {
         am.requestAudioFocus(request)
     }
 
-    // Foreground microphone service, started before the first join so the mic survives the game.
-    private fun startVoiceService() {
-        if (serviceStarted) return
-        val intent = Intent(this, VoiceService::class.java)
+    /** EMUI kills background audio unless the app is allowed to run in the background. */
+    private fun showEmuiGuidanceOnce() {
+        if (prefs.getBoolean("emui_shown", false)) return
+        prefs.edit().putBoolean("emui_shown", true).apply()
+        AlertDialog.Builder(this)
+            .setTitle("خطوة مهمة قبل ما تلعب")
+            .setMessage(
+                "عشان الصوت يفضل شغال وانت في اللعبة، افتح إعدادات البطارية وخلي التطبيق يشتغل في الخلفية:\n\n" +
+                    "الإعدادات ← البطارية ← تشغيل التطبيقات ← روم صوتي ← إدارة يدوية، وشغّل الثلاثة اختيارات:\n" +
+                    "• التشغيل التلقائي\n• التشغيل الثانوي\n• التشغيل في الخلفية"
+            )
+            .setPositiveButton("افتح الإعدادات") { _, _ -> openAppSettings() }
+            .setNegativeButton("بعدين", null)
+            .show()
+    }
+
+    private fun openAppSettings() {
+        startActivity(
+            Intent(
+                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.parse("package:$packageName"),
+            )
+        )
+    }
+
+    // --- room ---------------------------------------------------------------------
+
+    private fun currentCode(): String? {
+        val code = codeInput.text.toString().trim().uppercase()
+        return if (code.matches(Regex("[A-Z0-9]{4,6}"))) code else null
+    }
+
+    private fun startVoiceService(action: String) {
+        val intent = Intent(this, VoiceService::class.java).setAction(action)
         if (Build.VERSION.SDK_INT >= 26) startForegroundService(intent) else startService(intent)
         serviceStarted = true
     }
 
     private fun joinRoom() {
-        val code = codeInput.text.toString().trim().uppercase()
-        if (!code.matches(Regex("[A-Z0-9]{4,6}"))) {
+        val code = currentCode() ?: run {
             status.text = "الكود 4 لـ6 حروف وأرقام"
             return
         }
@@ -104,25 +233,101 @@ class MainActivity : AppCompatActivity(), VoiceTransport.Listener {
             askPermissions()
             return
         }
-        startVoiceService()
+        prefs.edit().putString("last_code", code).apply()
+        val intent = Intent(this, VoiceService::class.java)
+            .setAction(VoiceService.ACTION_JOIN)
+            .putExtra(VoiceService.EXTRA_CODE, code)
+        if (Build.VERSION.SDK_INT >= 26) startForegroundService(intent) else startService(intent)
+        serviceStarted = true
         status.text = "بدخل روم $code..."
-        transport.join(code, "لاعب")
     }
 
     private fun toggleMute() {
-        muted = !muted
-        transport.setMuted(muted)
+        val service = VoiceService.instance
+        if (service == null) {
+            status.text = "ادخل روم الأول"
+            return
+        }
+        muted = service.toggleMute()
         status.text = if (muted) "الميكروفون مقفول" else "الميكروفون مفتوح"
     }
 
+    private fun toggleOverlay() {
+        if (!Settings.canDrawOverlays(this)) {
+            AlertDialog.Builder(this)
+                .setTitle("الزرار العايم")
+                .setMessage(
+                    "الزرار العايم بيفضل فوق اللعبة، بيه تكتم وتفتح الميكروفون من غير ما تخرج من اللعبة.\n\n" +
+                        "محتاج إذن \"الظهور فوق التطبيقات التانية\"."
+                )
+                .setPositiveButton("افتح الإذن") { _, _ ->
+                    startActivity(
+                        Intent(
+                            Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                            Uri.parse("package:$packageName"),
+                        )
+                    )
+                }
+                .setNegativeButton("إلغاء", null)
+                .show()
+            return
+        }
+        val service = VoiceService.instance
+        if (service == null) {
+            status.text = "ادخل روم الأول"
+            return
+        }
+        if (service.overlayVisible()) {
+            startVoiceService(VoiceService.ACTION_HIDE_OVERLAY)
+            status.text = "الزرار العايم اتقفل"
+        } else {
+            startVoiceService(VoiceService.ACTION_SHOW_OVERLAY)
+            status.text = "الزرار العايم ظهر"
+        }
+    }
+
     private fun leaveRoom() {
-        transport.leave()
         if (serviceStarted) {
+            startVoiceService(VoiceService.ACTION_LEAVE)
             stopService(Intent(this, VoiceService::class.java))
             serviceStarted = false
         }
         status.text = "خرجت من الروم"
     }
+
+    // --- chat ---------------------------------------------------------------------
+
+    private fun sendChat() {
+        val text = chatInput.text.toString()
+        if (text.isBlank()) return
+        val service = VoiceService.instance
+        if (service == null) {
+            status.text = "ادخل روم الأول"
+            return
+        }
+        service.sendChat(text)
+        appendChat("أنا", text)
+        chatInput.setText("")
+    }
+
+    private fun pushCanned(text: String) {
+        val service = VoiceService.instance
+        if (service == null) {
+            status.text = "ادخل روم الأول"
+            return
+        }
+        service.sendChat(text)
+        appendChat("أنا", text)
+        if (text.contains("استنى") || text.contains("دقيقة")) {
+            Toast.makeText(this, "اتبعت: $text", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun appendChat(from: String, text: String) {
+        runOnUiThread { chatLog.append("$from: $text\n") }
+    }
+
+    // --- transport callbacks -------------------------------------------------------
 
     override fun onStatus(text: String) {
         runOnUiThread { status.text = text }
@@ -136,8 +341,17 @@ class MainActivity : AppCompatActivity(), VoiceTransport.Listener {
         runOnUiThread { status.text = "صاحبك خرج" }
     }
 
+    override fun onSpeaking(ids: List<String>) {
+        // The bubble paints this itself; the screen only needs the count.
+        if (ids.isEmpty()) return
+    }
+
+    override fun onChatMessage(from: String, text: String) {
+        appendChat(from, text)
+    }
+
     override fun onDestroy() {
-        transport.leave()
+        if (VoiceService.uiListener === this) VoiceService.uiListener = null
         super.onDestroy()
     }
 }

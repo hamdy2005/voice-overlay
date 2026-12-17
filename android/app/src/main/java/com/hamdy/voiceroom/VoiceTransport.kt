@@ -1,24 +1,31 @@
 package com.hamdy.voiceroom
 
 // Transport abstraction: the app never hard-codes one voice transport.
-// LiveKitTransport = LiveKit Cloud room service (primary, TURN included).
+// LiveKitTransport = LiveKit Cloud room service (TURN included).
 interface VoiceTransport {
+
     interface Listener {
         fun onStatus(text: String)
         fun onPeerJoined(id: String)
         fun onPeerLeft(id: String)
+        // Who is talking right now (LiveKit ActiveSpeakersChanged). Empty = silence.
+        fun onSpeaking(ids: List<String>) {}
+        // In-room text message, carried over LiveKit's data channel.
+        fun onChatMessage(from: String, text: String) {}
     }
 
     fun join(roomCode: String, displayName: String)
     fun leave()
     fun setMuted(muted: Boolean)
     fun setListener(listener: Listener)
+
+    /** Optional: only LiveKit can carry chat. */
+    fun sendChat(text: String) {}
 }
 
 enum class TransportKind { LIVEKIT }
 
 object TransportFactory {
-    // LiveKit is the primary path. Switch here (or from settings later) without touching UI code.
     var kind: TransportKind = TransportKind.LIVEKIT
 
     fun create(context: android.content.Context): VoiceTransport = when (kind) {

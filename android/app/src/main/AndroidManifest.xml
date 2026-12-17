@@ -18,10 +18,23 @@
 
         <activity
             android:name=".MainActivity"
-            android:exported="true">
+            android:exported="true"
+            android:launchMode="singleTop">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <!-- Invite links: https://<worker>/r/CODE opens the room in the app when the
+                 app is installed. Auto-verify needs the release key's SHA-256 in
+                 /.well-known/assetlinks.json, so debug builds open through the chooser. -->
+            <intent-filter android:autoVerify="false">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data
+                    android:scheme="https"
+                    android:host="voice-room-signaling.puthamdy.workers.dev"
+                    android:pathPrefix="/r/" />
             </intent-filter>
         </activity>
 
